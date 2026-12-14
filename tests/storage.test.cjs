@@ -278,3 +278,25 @@ test('story registries must be valid and unambiguous before an imported shelf is
   const emptyContext = vm.createContext({});
   assert.throws(() => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', 'storage.js'), 'utf8'), emptyContext), /ゲームエンジンを読み込んで/);
 });
+
+test('v2 return paths are replayable, bounded, detached and belong to an open book', () => {
+  const original = fixture();
+  const shelf = { ...original, version: 2, returnPaths: { GB05: { trail: ['01a'], page: 2 } } };
+  const checked = storage.validateShelf(stories, freezeDeep(shelf));
+  assert.deepEqual(checked, shelf);
+  checked.returnPaths.GB05.trail.push('02d');
+  assert.deepEqual(shelf.returnPaths.GB05.trail, ['01a']);
+  for (const change of [
+    item => { item.version = 1; },
+    item => { item.returnPaths.GB06 = item.returnPaths.GB05; },
+    item => { item.returnPaths.GB99 = item.returnPaths.GB05; },
+    item => { item.returnPaths.GB05.trail = ['02d']; },
+    item => { item.returnPaths.GB05.trail = Array(1001).fill('01a'); },
+    item => { item.returnPaths.GB05.page = -1; },
+    item => { item.returnPaths.GB05.state = {}; }
+  ]) {
+    const invalid = clone(shelf);
+    change(invalid);
+    assert.throws(() => storage.validateShelf(stories, invalid));
+  }
+});

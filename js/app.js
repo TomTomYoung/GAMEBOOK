@@ -175,6 +175,9 @@
     const filtered = filteredStories();
     const pageCount = Math.max(1, Math.ceil(filtered.length / shelfCapacity));
     shelfPage = Math.min(shelfPage, pageCount - 1);
+    const savedCount = Object.keys(shelf.sessions).length;
+    $('bookmarks-button').hidden = !savedCount;
+    $('bookmarks-button').textContent = `栞一覧 ${savedCount}`;
     const grid = $('book-grid');
     const libraryArt = $('library-art');
     libraryArt.hidden = !assets.library.image;
@@ -234,6 +237,13 @@
     active = id;
     selectedEditions[baseIdFor(id)] = id;
     shelf.activeStoryId = id;
+    if (fresh && shelf.returnPaths?.[id]) {
+      delete shelf.returnPaths[id];
+      if (!Object.keys(shelf.returnPaths).length) {
+        delete shelf.returnPaths;
+        shelf.version = 1;
+      }
+    }
     if (fresh || !shelf.sessions[id]) {
       shelf.sessions[id] = E.createSession(story);
       shelf.bookmarks[id] = { intro: true, page: 0, nodeId: '01', trailLength: 0 };
@@ -313,7 +323,7 @@
       ] : E.availableChoices(story, session);
     document.querySelector('.reading-layout').dataset.choices = String(choices.length);
     choicePage = 0;
-    $('choice-hint').textContent = intro ? 'まず、あなたの役目とルールを。' : node.ending ? 'この結末は本棚に記録されました。' : '選ぶと物語と記録が進みます。';
+    $('choice-hint').textContent = intro ? 'まず、あなたの役目とルールを。' : node.ending ? '「足あと」から別の分岐を試せます。' : '選ぶと物語と記録が進みます。';
     updateMusic();
     layoutReader();
     if (focus) $('chapter-title').focus({ preventScroll: true });
@@ -558,12 +568,16 @@
     $('modal-footer').hidden = false;
     $('modal-footer').replaceChildren(...actions.map(action => button(action.label, `action-button${action.secondary ? ' secondary' : ''}${action.danger ? ' danger' : ''}`, action.run)));
   }
+  function editionLabel(id) {
+    const edition = editions.find(item => item.story.id === id);
+    return edition ? `第${edition.edition}版` : editions.some(item => item.baseId === id) ? '初版' : '';
+  }
   function confirmRestart(id = active) {
     const story = allStories.find(item => item.id === id);
     if (!story) return;
     const content = modal('新しい選択で、もう一度。', 'NEW JOURNEY');
-    const edition = editions.find(item => item.story.id === id);
-    const version = edition ? `第${edition.edition}版` : editions.some(item => item.baseId === id) ? '初版' : '';
+    const version = editionLabel(id);
+    if (shelf.returnPaths?.[id]) content.append(el('p', 'callout', 'この版の控えの栞も消えます。'));
     content.append(el('p', '', `『${story.title}』${version ? `（${version}）` : ''}の現在の栞を、物語のはじめに戻します。集めた結末は残ります。`), el('p', 'note', '現在の進行も残したい場合は、先に「セーブ」でファイルを書き出してください。'));
     modalActions([{ label: active ? 'つづきを読む' : '戻る', secondary: true, run: active ? closeModal : showSaves }, { label: '最初から始める', run: () => { closeModal(); openStory(id, true); } }]);
   }
@@ -575,7 +589,8 @@
       '本文の左右の矢印でページを送ります。キーボードの ← / → でも本文を送れます。',
       '「次の一手」から行動を選ぶと、物語が次の節へ進みます。選べる行動は、その時点の記録によって変わります。',
       '本文の再読、ページ送り、ルールや足あとの閲覧では、時間や所持品は変わりません。足あとは読み返すための記録です。',
-      '一度選ぶと、その行動は実行されます。別の選択を試すときは「最初から」で新しいプレイを始めます。集めた結末は本棚に残ります。'
+      '「足あと」の「分岐だけ」で、別の行動も選べた節を新しい順に探せます。「ここで選び直す」でその時点の記録に戻ります。',
+      '元の続きは作品・版ごとに1つ控えておけます。「足あと」で今の栞と入れ替えられます。本棚の「栞一覧」からは初版も第2版も再開できます。'
     ].forEach(text => ol.append(el('li', '', text)));
     content.append(ol, el('h3', '', '栞を持ち歩く'), el('p', '', '進行は作品ごとに、このブラウザへ自動保存します。「セーブ」からファイルにも保存できます。別の端末や別のブラウザへ移るときは、そのファイルを読み込んでください。'), el('p', 'note', 'ブラウザのデータを消した場合や、保存が許可されない環境では自動保存を利用できません。大切な栞はファイルでも残してください。'));
   }
@@ -602,29 +617,132 @@
     }
     content.append(el('p', 'note', 'この欄の値は、選択した行動の結果です。記録のない事実を、ほかのプレイで読んだ内容から追加することはありません。'));
   }
-  function showHistory() {
+  function positionOf(story, node) {
+    const chapter = story.author.chapterNodes?.[node.id];
+    return chapter ? `第${chapter.chapter}章・第${Number(chapter.section)}節` : `第${Number(node.id)}節`;
+  }
+  function showBookmarks() {
+    const content = modal('栞から読む', 'BOOKMARKS');
+    const books = Object.keys(shelf.sessions).reverse().map(id => {
+      const story = allStories.find(item => item.id === id);
+      const node = story.nodes.find(item => item.id === shelf.sessions[id].nodeId);
+      return { story, node, intro: shelf.bookmarks[id]?.intro };
+    });
+    for (const [label, matches] of [
+      ['読んでいる本', item => !item.intro && !item.node.ending],
+      ['物語の前に', item => item.intro],
+      ['結末に着いた本', item => !item.intro && item.node.ending]
+    ]) {
+      const group = books.filter(matches);
+      if (!group.length) continue;
+      content.append(el('h3', '', label));
+      for (const { story, node, intro } of group) {
+        const id = story.id;
+        const row = button('', 'saved-book', () => { closeModal(); openStory(id); });
+        const version = editionLabel(id);
+        row.append(el('strong', '', story.title + (version ? `（${version}）` : '')),
+          el('small', '', intro ? story.genre : `${positionOf(story, node)}　${node.title} · ${shelf.sessions[id].trail.length}回の選択`));
+        content.append(row);
+      }
+    }
+  }
+  function confirmPath(target, swapping, back) {
+    const story = currentStory();
+    const next = E.replay(story, target.trail);
+    const node = E.getNode(story, next);
+    const content = modal(swapping ? '控えの栞と入れ替えますか。' : 'ここから選び直しますか。', story.title);
+    content.append(el('p', 'callout', `${positionOf(story, node)}　${node.title}（${target.trail.length}回の選択後）`));
+    if (!swapping) {
+      content.append(el('p', '', 'この節で選べた行動'));
+      const list = el('ul');
+      for (const choice of E.availableChoices(story, next)) list.append(el('li', '', choice.label));
+      content.append(list);
+      if (shelf.returnPaths?.[active]) {
+        content.append(el('p', 'callout', '控えはこの版に1つです。前の控えを今の栞で置き換えます。'));
+      }
+    }
+    content.append(el('p', '', '今の続きは「足あと」の控えの栞から再開できます。集めた結末は残ります。'));
+    modalActions([{ label: '戻る', secondary: true, run: back }, {
+      label: swapping ? '栞を入れ替える' : '選び直す',
+      run: () => {
+        shelf.version = 2;
+        shelf.returnPaths ??= {};
+        shelf.returnPaths[active] = { trail: currentSession().trail.slice(), page: textPage };
+        shelf.sessions[active] = next;
+        shelf.bookmarks[active] = { intro: false, page: target.page, nodeId: next.nodeId, trailLength: next.trail.length };
+        textPage = target.page;
+        closeModal();
+        openStory(active);
+      }
+    }]);
+  }
+  function showHistory(branchesOnly = false) {
     if (!active) return;
     const story = currentStory(), session = currentSession();
     const content = modal('ここまでの足あと', `${story.id} / ${session.trail.length}回の選択`);
-    content.append(el('p', 'callout', '通った節を読み返せます。いまの栞や記録は動きません。'));
-    for (let index = 0; index <= session.trail.length; index++) {
-      const past = E.replay(story, session.trail.slice(0, index));
-      const node = E.getNode(story, past);
-      const action = index < session.trail.length ? node.choices.find(choice => choice.id === session.trail[index]) : null;
+    if (bookmark().intro) {
+      content.append(el('p', '', '物語を始めると、読んだ節と選んだ行動がここに残ります。'));
+      return;
+    }
+    const steps = E.history(story, session.trail);
+    const branches = steps.filter(step => step.canRetry).reverse();
+    const path = shelf.returnPaths?.[active];
+    const back = () => showHistory(branchesOnly);
+    if (path) {
+      const previous = E.getNode(story, E.replay(story, path.trail));
+      const swap = button('', 'saved-book swap-path', () => confirmPath(path, true, back));
+      swap.append(el('strong', '', '控えの栞と入れ替える'),
+        el('small', '', `${positionOf(story, previous)}　${previous.title} · ${path.trail.length}回の選択`));
+      content.append(swap);
+    }
+    const list = el('div', 'history-list');
+    if (branches.length) {
+      const tools = el('div', 'history-tools');
+      const filter = button(`分岐だけ（${branches.length}）`, 'action-button secondary', () => {
+        branchesOnly = !branchesOnly;
+        renderSteps();
+      });
+      const note = el('span');
+      tools.append(filter, note);
+      content.append(tools);
+      function renderSteps() {
+        filter.setAttribute('aria-pressed', String(branchesOnly));
+        note.textContent = branchesOnly ? '新しい分岐から表示中' : '節を開くと本文を読み返せます';
+        list.replaceChildren(...(branchesOnly ? branches : steps).map(makeItem));
+      }
+      renderSteps();
+    } else {
+      content.append(el('p', 'note', '節を開くと本文を読み返せます。まだ選び直せる分岐はありません。'));
+      list.append(...steps.map(makeItem));
+    }
+    content.append(list);
+
+    function makeItem(step) {
       const item = el('div', 'history-item');
+      const mark = el('span', '', '＋');
       const heading = button('', '', () => {
         const existing = item.querySelector('.history-detail');
-        if (existing) { existing.remove(); heading.setAttribute('aria-expanded', 'false'); }
-        else { item.append(el('div', 'history-detail', E.getText(story, past))); heading.setAttribute('aria-expanded', 'true'); }
+        if (existing) existing.remove();
+        else item.append(el('div', 'history-detail', step.text));
+        mark.textContent = existing ? '＋' : '−';
+        heading.setAttribute('aria-expanded', String(!existing));
       });
       heading.setAttribute('aria-expanded', 'false');
-      const chapter = story.author.chapterNodes?.[node.id];
-      const position = chapter ? `第${chapter.chapter}章・${chapter.section}` : String(index + 1).padStart(2, '0');
-      const text = el('span', '', `${position}　${node.title}`);
-      text.append(el('small', '', action ? `選択：${action.label}` : bookmark().intro ? '物語はまだ始まっていません' : 'いま読んでいる節'));
-      heading.append(text, el('span', '', '＋'));
+      const position = positionOf(story, { id: step.nodeId });
+      const text = el('span', '', `${position}　${step.title}`);
+      text.append(el('small', '', step.action ? `${step.index + 1}回目　${step.action}` : 'いま読んでいる節'));
+      heading.append(text, mark);
       item.append(heading);
-      content.append(item);
+      if (step.canRetry) {
+        const actions = el('div', 'history-actions');
+        const retry = button('ここで選び直す', 'action-button secondary', () => {
+          confirmPath({ trail: session.trail.slice(0, step.index), page: 0 }, false, back);
+        });
+        retry.setAttribute('aria-label', `ここで選び直す　${step.index + 1}回目　${step.title}`);
+        actions.append(retry);
+        item.append(actions);
+      }
+      return item;
     }
   }
   function showEndings() {
@@ -813,7 +931,8 @@
     $('guide-button').addEventListener('click', showGuide);
     $('rules-button').addEventListener('click', showRules);
     $('record-button').addEventListener('click', showRecords);
-    $('history-button').addEventListener('click', showHistory);
+    $('history-button').addEventListener('click', () => showHistory());
+    $('bookmarks-button').addEventListener('click', showBookmarks);
     $('restart-button').addEventListener('click', () => confirmRestart());
     $('save-button').addEventListener('click', showSaves);
     $('modal-close').addEventListener('click', closeModal);
@@ -851,7 +970,17 @@
         notify('別の画面で栞が更新されました。この画面からの自動保存を止めました。「セーブ」で続きを選べます。');
       }
     });
-    if (shelf.activeStoryId) openStory(shelf.activeStoryId);
+    // Links identify a book only. Never accept a trail, state or restart flag.
+    const address = new URL(location.href);
+    const book = address.searchParams.get('book');
+    const requested = stories.find(story => story.id === book);
+    if (requested) {
+      if (/^https?:$/.test(address.protocol)) {
+        address.searchParams.delete('book');
+        history.replaceState(history.state, '', address);
+      }
+      openStory(selectedEditions[requested.id]);
+    } else if (shelf.activeStoryId) openStory(shelf.activeStoryId);
     else { renderLibrary(); updateMusic(); }
     document.documentElement.dataset.gamebookReady = 'true';
   } catch (error) {

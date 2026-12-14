@@ -348,13 +348,40 @@
     var compiled = compileStory(story);
     var normalized = validateCompiled(compiled, session);
     var node = compiled.nodes[normalized.nodeId];
-    var parts = [node.body];
     var before = (node.variants || []).some(function (variant) { return own(variant, 'whenBefore'); }) && normalized.trail.length
       ? replayCompiled(compiled, normalized.trail.slice(0, -1)).state : normalized.state;
+    return passage(node, normalized.state, before);
+  }
+
+  function passage(node, state, before) {
+    var parts = [node.body];
     (node.variants || []).forEach(function (variant) {
-      if (variantMatches(variant, normalized.state, before)) parts.push(variant.text);
+      if (variantMatches(variant, state, before)) parts.push(variant.text);
     });
     return parts.join('\n');
+  }
+
+  // Compile once and advance in order. Two visits to the same node can
+  // differ both in the choices offered and in the text shown on arrival.
+  function history(story, trail) {
+    var compiled = compileStory(story);
+    checkTrail(trail);
+    var session = initialSession(compiled), before = session.state, steps = [];
+    for (var i = 0; i <= trail.length; i++) {
+      var node = compiled.nodes[session.nodeId];
+      var options = node.choices.filter(function (choice) { return testConditions(session.state, choice.when); });
+      var action = i < trail.length ? options.find(function (choice) { return choice.id === trail[i]; }) : null;
+      steps.push({
+        index: i, nodeId: node.id, title: node.title,
+        text: passage(node, session.state, before),
+        action: action ? action.label : null,
+        canRetry: !!action && options.length > 1
+      });
+      if (i === trail.length) break;
+      before = session.state;
+      session = advance(compiled, session, trail[i]);
+    }
+    return steps;
   }
 
   function choose(story, session, choiceId) {
@@ -367,6 +394,6 @@
     MAX_TRAIL_LENGTH: MAX_TRAIL_LENGTH,
     createSession: createSession, getNode: getNode, availableChoices: availableChoices,
     matches: matches, getText: getText, choose: choose,
-    validateSession: validateSession, replay: replay
+    validateSession: validateSession, replay: replay, history: history
   });
 });
