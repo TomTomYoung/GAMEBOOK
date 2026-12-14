@@ -1,4 +1,4 @@
-/* Shelf schema v1. Pure validation only; the application owns storage and files. */
+/* Shelf v1, or v2 when a second reading path is saved. Pure validation only; the application owns storage and files. */
 (function (root, factory) {
   'use strict';
   var engine = typeof module === 'object' && module.exports ? require('./engine.js') : root.GBEngine;
@@ -105,8 +105,10 @@
       if (own(registry, story.id)) fail('作品一覧で「' + story.id + '」が重複しています。');
       registry[story.id] = story;
     });
-    exactFields(input, SHELF_KEYS, '本棚のセーブ');
-    if (input.format !== 'gamebook-shelf' || input.version !== 1) fail('対応していない本棚のセーブ形式です。');
+    plainRecord(input, '本棚のセーブ');
+    var withPaths = input.version === 2 && own(input, 'returnPaths');
+    exactFields(input, withPaths ? SHELF_KEYS.concat('returnPaths') : SHELF_KEYS, '本棚のセーブ');
+    if (input.format !== 'gamebook-shelf' || (!withPaths && input.version !== 1)) fail('対応していない本棚のセーブ形式です。');
     knownStoryKeys(input.sessions, registry, '作品のセーブ');
     knownStoryKeys(input.endingTrails, registry, '結末の記録');
     knownStoryKeys(input.bookmarks, registry, 'しおり');
@@ -150,6 +152,21 @@
       if (bookmark.intro && current.trail.length !== 0) fail('導入のしおりは選択を始める前にだけ設定できます。');
       normalized.bookmarks[id] = { intro: bookmark.intro, page: bookmark.page, nodeId: bookmark.nodeId, trailLength: bookmark.trailLength };
     });
+
+    if (withPaths) {
+      knownStoryKeys(input.returnPaths, registry, '控えの栞');
+      normalized.version = 2;
+      normalized.returnPaths = {};
+      Object.keys(input.returnPaths).forEach(function (id) {
+        if (!own(normalized.sessions, id)) fail('控えの栞に対応するセーブがありません。');
+        var path = input.returnPaths[id];
+        exactFields(path, ['trail', 'page'], '控えの栞');
+        if (!Number.isSafeInteger(path.page) || path.page < 0 || path.page > 10000) fail('控えの栞のページ番号が不正です。');
+        denseArray(path.trail, '控えの選択履歴', engine.MAX_TRAIL_LENGTH);
+        var restored = engine.replay(registry[id], localCopy(path.trail, '控えの選択履歴'));
+        normalized.returnPaths[id] = { trail: restored.trail, page: path.page };
+      });
+    }
 
     if (input.activeStoryId !== null) {
       if (typeof input.activeStoryId !== 'string' || !own(normalized.sessions, input.activeStoryId)) fail('開いている作品のセーブがありません。');

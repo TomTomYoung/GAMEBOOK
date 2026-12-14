@@ -1291,6 +1291,81 @@ async function testNewShortStories() {
   }
 }
 
+async function testReadingDesk() {
+  await runCase('reading-desk-retry-swap-import-and-restart', async () => {
+    const story = latestStories[0], id = story.id;
+    const trail = ['01a', '02d', '07d', '11a'];
+    const seed = seededShelf(id, trail);
+    seed.endingTrails[id] = { E4: trail };
+    seed.sessions.GB01 = E.createSession(stories[0]);
+    const page = await newPage(VIEWPORTS[2], seed);
+    const click = name => page.getByRole('button', { name, exact: true }).click();
+    await page.locator('#history-button').click();
+    await click('分岐だけ（1）');
+    assert.equal(await page.locator('.history-item').count(), 1);
+    await page.locator('.history-actions button').click();
+    await click('戻る');
+    assert.deepEqual(await storedShelf(page), seed);
+    await page.locator('.history-actions button').click();
+    await click('選び直す');
+    const before = E.replay(story, ['01a']);
+    const retry = await storedShelf(page);
+    assert.deepEqual(retry.sessions[id], before);
+    assert.deepEqual(retry.returnPaths[id], { trail, page: 0 });
+    assert.deepEqual(retry.endingTrails, seed.endingTrails);
+    assert.deepEqual(retry.sessions.GB01, seed.sessions.GB01);
+    const next = await choose(page, story, before, '02a');
+    await page.reload();
+    await page.locator('#history-button').click();
+    await page.locator('.swap-path').click();
+    await click('栞を入れ替える');
+    const swapped = await storedShelf(page);
+    assert.deepEqual(swapped.sessions[id], seed.sessions[id]);
+    assert.deepEqual(swapped.returnPaths[id].trail, next.trail);
+    assert.deepEqual(swapped.endingTrails, seed.endingTrails);
+    await page.locator('#shelf-button').click();
+    await page.locator('#bookmarks-button').click();
+    assert.equal(await page.locator('.saved-book').count(), 2);
+    await page.locator('.saved-book').filter({ hasText: '初版' }).click();
+    assert.equal(await page.locator('#edition-select').inputValue(), 'GB01');
+    await page.locator('#history-button').click();
+    assert.equal(await page.locator('.swap-path').count(), 0);
+    await page.context().close();
+    const imported = await newPage(VIEWPORTS[1], swapped);
+    await imported.locator('#history-button').click();
+    await imported.locator('.swap-path').click();
+    await imported.getByRole('button', { name: '栞を入れ替える' }).click();
+    assert.deepEqual((await storedShelf(imported)).sessions[id], next);
+    await imported.locator('#restart-button').click();
+    await imported.getByRole('button', { name: '最初から始める', exact: true }).click();
+    const reset = await storedShelf(imported);
+    assert.equal(reset.version, 1);
+    assert.equal(reset.returnPaths, undefined);
+    assert.deepEqual(reset.endingTrails, seed.endingTrails);
+    assert.deepEqual(reset.sessions.GB01, seed.sessions.GB01);
+  });
+  await runCase('reading-desk-medium-latest-branch', async () => {
+    const story = medium[0];
+    const trail = trailFor([...explore(story).endings.values()][0]).slice(0, -1);
+    const seed = seededShelf(story.id, trail);
+    const page = await newPage(VIEWPORTS[0], seed);
+    const steps = E.history(story, trail);
+    const branches = steps.filter(step => step.canRetry);
+    assert(trail.length > 200 && branches.length > 1);
+    await page.locator('#history-button').click();
+    await page.locator('.history-tools button').click();
+    assert.equal(await page.locator('.history-item').count(), branches.length);
+    const step = branches.at(-1);
+    const expected = E.replay(story, trail.slice(0, step.index));
+    await page.locator('.history-item > button').first().click();
+    assert.equal(await page.locator('.history-detail').textContent(), E.getText(story, expected));
+    await page.locator('.history-actions button').first().click();
+    await page.getByRole('button', { name: '選び直す', exact: true }).click();
+    assert.deepEqual((await storedShelf(page)).sessions[story.id], expected);
+    await layout(page, 'medium retry');
+  });
+}
+
 async function main() {
   fs.mkdirSync(OUTPUT, { recursive: true });
   let playwright;
@@ -1309,6 +1384,7 @@ async function main() {
     const suite=process.env.BROWSER_SUITE||'all';
     assert(['all','short','medium','new-short'].includes(suite));
     if (suite === 'all' || suite === 'short') {
+    await testReadingDesk();
     await testInstalledAssets();
     await testStoryAssets();
     await testSceneAssets();

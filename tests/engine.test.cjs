@@ -41,7 +41,7 @@ function independentlyMatches(state, conditions) { return conditions.every(item 
 test('classic-script and CommonJS exports expose the agreed pure API', () => {
   assert.deepEqual(Object.keys(engine).sort(), [
     'MAX_TRAIL_LENGTH', 'availableChoices', 'choose', 'createSession', 'getNode', 'getText',
-    'matches', 'replay', 'validateSession', 'versions'
+    'history', 'matches', 'replay', 'validateSession', 'versions'
   ].sort());
   assert.deepEqual(engine.versions, { model: '1.2', adapter: 1, save: 1 });
   assert.equal(engine.MAX_TRAIL_LENGTH, 1000);
@@ -385,4 +385,20 @@ test('runtime overflow and invalid arrival fail atomically without mutating inpu
   deadlock.nodes[0].choices[0].to = '09';
   deadlock.nodes.find(node => node.id === '09').choices.forEach(choice => { choice.when = [{ var: 'gift', op: 'eq', value: true }]; });
   assert.throws(() => engine.choose(deadlock, engine.createSession(deadlock), '01a'), /実行できる選択肢/);
+});
+
+test('history reconstructs each visit and only marks points with a real alternative', () => {
+  const story = require('../js/editions.js').find(item => item.story.id === 'GB01-V2').story;
+  const trail = Object.freeze(['01a', '02c', '05a', '02a']);
+  const steps = engine.history(story, trail);
+  assert.equal(steps.length, trail.length + 1);
+  assert.equal(steps[1].nodeId, steps[3].nodeId);
+  assert.notEqual(steps[1].action, steps[3].action);
+  for (const step of steps) {
+    const past = engine.replay(story, trail.slice(0, step.index));
+    assert.equal(step.text, engine.getText(story, past));
+    assert.equal(step.canRetry, step.index < trail.length && engine.availableChoices(story, past).length > 1);
+  }
+  assert.throws(() => engine.history(story, ['02a']));
+  assert.throws(() => engine.history(story, Array(1001).fill('01a')));
 });

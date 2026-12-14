@@ -2000,3 +2000,66 @@ body[data-theme=night] .book-card:hover {
 .scene-art.has-image .scene-lines {
   display: none;
 }
+
+/* Reading desk */
+.search-box:has(#bookmarks-button:not([hidden])) {
+  width:min(100%,310px)
+}
+#bookmarks-button {
+  flex:none;
+  border:0;
+  background:var(--dark);
+  color:#faf7ef;
+  border-radius:5px;
+  font-size:12px;
+  padding:7px 10px
+}
+.saved-book {
+  display:block;
+  width:100%;
+  padding:12px 10px;
+  background:none;
+  border-bottom:1px solid var(--line);
+  text-align:left;
+  line-height:1.65
+}
+.saved-book strong,.saved-book small {
+  display:block
+}
+.saved-book small,.history-item small {
+  color:var(--muted);
+  font-size:12px;
+  margin-top:4px
+}
+.saved-book:hover,.swap-path {
+  background:var(--back);
+  border-radius:5px
+}
+.history-tools {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:6px 12px;
+  margin:12px 0 4px;
+  font-size:12px
+}
+.history-actions {
+  margin-top:10px
+}
+.history-actions button,.history-tools button {
+  min-height:38px;
+  padding:7px 14px
+}
+.history-tools [aria-pressed=true] {
+  background:var(--dark);
+  color:#faf7ef
+}
+.history-item>button {
+  font-size:15px
+}
+@media(max-width:760px) {
+  .search-box:has(#bookmarks-button:not([hidden])) {width:100%}
+}
+@media(max-height:510px) and (min-width:600px) {
+  .search-box:has(#bookmarks-button:not([hidden])) {max-width:46%}
+}
